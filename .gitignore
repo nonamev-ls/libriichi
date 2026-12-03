@@ -1,0 +1,7 @@
+src/
+dist/
+target/
+*.whl
+__pycache__/
+.venv/
+.ruff_cache/

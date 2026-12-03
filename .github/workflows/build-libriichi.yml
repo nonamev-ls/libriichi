@@ -1,0 +1,334 @@
+name: build-libriichi
+
+# Builds the libriichi wheel that mjapi-server loads. Both rule sets ship in
+# that one wheel, each as its own extension module:
+#
+#   libriichi._four    Equim-chan/Mortal      (four-player: 46 actions, 136 tiles)
+#   libriichi._three   Mateces/mortal-sanma   (sanma: 44 actions, 108 tiles)
+#
+# They are separate binaries because the two crates disagree on nearly every
+# constant, not just on naming; a single module cannot be both. Packaging them
+# together is what this workflow adds on top of building each one.
+#
+# Each build runs for Windows and Linux, on x64 and arm64, against CPython
+# 3.11/3.12/3.13 — 24 half-wheels, merged into 12. The upstream revisions live
+# in pins.env (shared with scripts/build.sh); change them there, not here.
+#
+# Wheels are Python-version specific on purpose: libriichi does not build with
+# the limited API (it links numpy's C API through the numpy crate), so abi3 is
+# not an option and one wheel per interpreter is the honest granularity.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore: ["**/*.md"]
+  pull_request:
+    paths-ignore: ["**/*.md"]
+  workflow_dispatch:
+    inputs:
+      mortal_ref:
+        description: "Override the 4p upstream ref (commit / tag / branch)"
+        required: false
+      sanma_ref:
+        description: "Override the 3p upstream ref (commit / tag / branch)"
+        required: false
+
+permissions:
+  contents: write # the release job attaches wheels to a tag
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  MATURIN_VERSION: v1.11.5
+
+jobs:
+  build:
+    name: ${{ matrix.flavor }} / ${{ matrix.platform.arch }} / ${{ matrix.platform.os }} / py${{ matrix.python }}
+    runs-on: ${{ matrix.platform.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        flavor: [4p, 3p]
+        python: ["3.11", "3.12", "3.13"]
+        platform:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            arch: x64
+            manylinux: auto
+          - os: ubuntu-latest
+            target: aarch64-unknown-linux-gnu
+            arch: arm64
+            manylinux: auto
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            arch: x64
+            manylinux: auto
+          - os: windows-latest
+            target: aarch64-pc-windows-msvc
+            arch: arm64
+            manylinux: auto
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # ---- which upstream, at which commit -----------------------------
+      - name: Load upstream pins
+        id: pins
+        shell: bash
+        run: |
+          set -euo pipefail
+          set -a
+          . ./pins.env
+          set +a
+
+          if [ "${{ matrix.flavor }}" = "4p" ]; then
+            repo="$MORTAL_REPO"
+            ref="${{ inputs.mortal_ref }}"
+            ref="${ref:-$MORTAL_REF}"
+            module="_four"
+          else
+            repo="$SANMA_REPO"
+            ref="${{ inputs.sanma_ref }}"
+            ref="${ref:-$SANMA_REF}"
+            module="_three"
+          fi
+
+          echo "repo=$repo" >> "$GITHUB_OUTPUT"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "module=$module" >> "$GITHUB_OUTPUT"
+          echo "building ${{ matrix.flavor }} from $repo @ $ref"
+
+      - name: Check out upstream sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          dest="src/${{ matrix.flavor }}"
+          rm -rf "$dest"
+          mkdir -p "$dest"
+          git -C "$dest" init -q
+          git -C "$dest" remote add origin "${{ steps.pins.outputs.repo }}"
+          # Fetch by name, not --depth 1: a shallow fetch of a bare sha depends
+          # on server-side allow-any-sha1, and the fallback would leave
+          # FETCH_HEAD pointing at the default branch instead of the pin.
+          # Both repos are a few MB, so a full fetch costs nothing.
+          git -C "$dest" fetch -q origin "${{ steps.pins.outputs.ref }}"
+          git -C "$dest" checkout -q FETCH_HEAD
+          git -C "$dest" log -1 --format='%H %s'
+
+      # ---- make room for two extensions in one package -------------------
+      # Both upstream crates export the initialiser `libriichi`, which cannot
+      # exist twice inside libriichi/. Renaming it here is the whole fork: one
+      # identifier, no behaviour change. scripts/build.sh does the same.
+      - name: Rename the pymodule
+        shell: bash
+        env:
+          MODULE: ${{ steps.pins.outputs.module }}
+        run: |
+          set -euo pipefail
+          lib_rs="src/${{ matrix.flavor }}/libriichi/src/lib.rs"
+          sed "s/^fn libriichi(py: Python/fn ${MODULE}(py: Python/" "$lib_rs" > "$lib_rs.tmp"
+          if cmp -s "$lib_rs" "$lib_rs.tmp"; then
+            echo "no pymodule named libriichi in $lib_rs — upstream changed?" >&2
+            exit 1
+          fi
+          mv "$lib_rs.tmp" "$lib_rs"
+          grep -n "fn ${MODULE}(py: Python" "$lib_rs"
+
+      - name: Stage the Python facade
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "src/${{ matrix.flavor }}/libriichi/python"
+          cp -R python/libriichi "src/${{ matrix.flavor }}/libriichi/python/libriichi"
+          rm -rf "src/${{ matrix.flavor }}/libriichi/python/libriichi/__pycache__"
+
+      # ---- maturin needs a project file; upstream has none --------------
+      - name: Write the maturin project file
+        shell: bash
+        env:
+          MODULE: ${{ steps.pins.outputs.module }}
+        run: |
+          set -euo pipefail
+          cat > "src/${{ matrix.flavor }}/libriichi/pyproject.toml" <<TOML
+          [build-system]
+          requires = ["maturin>=1.9,<2.0"]
+          build-backend = "maturin"
+
+          [project]
+          # One distribution for both rule sets. Each flavor builds its own
+          # copy of this project; the merge job joins the two wheels.
+          name = "libriichi"
+          requires-python = ">=3.11"
+          dynamic = ["version"]
+
+          [tool.maturin]
+          # The extension becomes libriichi._four or libriichi._three, so both
+          # can live in one package. The 4p crate also sets [lib] name =
+          # "riichi", which must NOT leak into the module name: that would emit
+          # riichi.pyd with a PyInit_riichi symbol nobody imports.
+          module-name = "libriichi.${MODULE}"
+          python-source = "python"
+          TOML
+
+      # ---- toolchains ---------------------------------------------------
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Add the Rust target
+        shell: bash
+        run: rustup target add "${{ matrix.platform.target }}"
+
+      # windows-latest ships "MSVC v143 - C++ ARM64 build tools" but the
+      # compiler is not on PATH; vcvars picks the right host/target pair.
+      - name: Configure MSVC
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.platform.arch == 'x64' && 'x64' || 'arm64' }}
+
+      # Cross builds cannot probe a target interpreter, so pyo3 has to be told
+      # which CPython the wheel is for. Native builds must NOT set these.
+      - name: Enable pyo3 cross-compilation
+        if: matrix.platform.arch == 'arm64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "PYO3_CROSS=1"
+            echo "PYO3_CROSS_PYTHON_VERSION=${{ matrix.python }}"
+          } >> "$GITHUB_ENV"
+
+      # ---- build --------------------------------------------------------
+      - name: Build the wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          working-directory: src/${{ matrix.flavor }}/libriichi
+          target: ${{ matrix.platform.target }}
+          manylinux: ${{ runner.os == 'Linux' && matrix.platform.manylinux || '' }}
+          maturin-version: ${{ env.MATURIN_VERSION }}
+          # Windows has exactly one interpreter on PATH (setup-python), so ask
+          # for it by name; the Linux manylinux images are addressed by version.
+          # Cargo.lock ships with the checkout, so deps stay pinned; --locked is
+          # left off deliberately, since a stale lock would hard-fail the build
+          # instead of repairing itself.
+          args: >-
+            --release --out dist
+            ${{ runner.os == 'Windows' && '-i python' || format('-i {0}', matrix.python) }}
+
+      # An arm64 wheel cannot be imported on the x64 runner, so only the native
+      # targets get a real smoke test. It catches the module-name class of bug,
+      # which produces a perfectly valid wheel that fails on `import`.
+      - name: Import the wheel
+        if: matrix.platform.arch == 'x64'
+        shell: bash
+        env:
+          FLAVOR: ${{ matrix.flavor }}
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check --quiet numpy
+          python -m pip install --disable-pip-version-check --no-index \
+            --find-links "src/${{ matrix.flavor }}/libriichi/dist" libriichi
+          python - <<'PY'
+          import os
+
+          import libriichi
+
+          # The flavor being built has to be reachable under its own name, and
+          # the numbers have to match that flavor. The sanma fork drops chi and
+          # adds nukidora, so 46 action slots become 44 — a bare `import` would
+          # pass even if the wrong source had been checked out.
+          flavor = os.environ["FLAVOR"]
+          namespace = getattr(libriichi, "four" if flavor == "4p" else "three")
+          want = {"4p": 46, "3p": 44}[flavor]
+          assert namespace.ACTION_SPACE == want, (
+              f"ACTION_SPACE {namespace.ACTION_SPACE} != {want} for {flavor}"
+          )
+
+          print("path:", libriichi.__file__)
+          print("version:", libriichi.__version__, libriichi.__profile__)
+          print(f"{flavor}: ACTION_SPACE", namespace.ACTION_SPACE)
+          print(f"{flavor}: obs_shape", namespace.obs_shape(4 if flavor == "4p" else 5))
+          print(f"{flavor}: Bot", namespace.mjai.Bot)
+          PY
+
+      - name: Upload the wheel
+        uses: actions/upload-artifact@v4
+        with:
+          name: libriichi-${{ matrix.flavor }}-cp${{ matrix.python }}-${{ matrix.platform.arch }}-${{ runner.os }}
+          path: src/${{ matrix.flavor }}/libriichi/dist/*.whl
+          if-no-files-found: error
+
+  # Each build above produces a wheel holding only its own extension. Users
+  # should not have to install two packages for the two rule sets, so this job
+  # pairs them up — same interpreter, same architecture, same OS — and merges
+  # each pair into one libriichi wheel.
+  merge:
+    name: Merge the two extensions into one wheel
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: wheels
+
+      - name: Merge each 4p/3p pair
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p merged
+
+          # Artifact names look like libriichi-<flavor>-cp<py>-<arch>-<os>;
+          # everything after the flavor is the key the pair has to share.
+          for four in wheels/libriichi-4p-*; do
+            label="${four#wheels/libriichi-4p-}"
+            three="wheels/libriichi-3p-${label}"
+            if [ ! -d "$three" ]; then
+              echo "no 3p counterpart for $label" >&2
+              exit 1
+            fi
+            echo "== $label"
+            python scripts/merge_wheels.py \
+              --four "$(ls "$four"/*.whl)" \
+              --three "$(ls "$three"/*.whl)" \
+              -o merged
+          done
+
+          ls -l merged
+
+      - name: Upload the merged wheels
+        uses: actions/upload-artifact@v4
+        with:
+          name: libriichi-merged
+          path: merged/*.whl
+          if-no-files-found: error
+
+  # Tags get a release with every wheel attached; branch pushes just keep the
+  # artifacts, which is enough for "CI built it, download and try".
+  release:
+    name: Attach wheels to the release
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: merge
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: libriichi-merged
+          path: wheels
+
+      - name: Show what will be published
+        run: ls -l wheels
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: wheels/*.whl
+          fail_on_unmatched_files: true
+          generate_release_notes: true
