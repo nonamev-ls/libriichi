@@ -233,9 +233,17 @@ jobs:
           # Cargo.lock ships with the checkout, so deps stay pinned; --locked is
           # left off deliberately, since a stale lock would hard-fail the build
           # instead of repairing itself.
+          # `-i python` works on the native Windows runner because setup-python
+          # leaves exactly one interpreter on PATH, but a cross build cannot
+          # probe it — maturin needs the version spelled out.
+          #
+          # aarch64 Linux drops mimalloc: its cross gcc has no stdatomic.h, so
+          # libmimalloc-sys cannot compile. mimalloc is an allocator, not
+          # behaviour, and the native builds keep it.
           args: >-
             --release --out dist
-            ${{ runner.os == 'Windows' && '-i python' || format('-i {0}', matrix.python) }}
+            ${{ runner.os == 'Windows' && matrix.platform.arch == 'x64' && '-i python' || format('-i {0}', matrix.python) }}
+            ${{ matrix.platform.target == 'aarch64-unknown-linux-gnu' && '--no-default-features --features pymod' || '' }}
 
       # An arm64 wheel cannot be imported on the x64 runner, so only the native
       # targets get a real smoke test. It catches the module-name class of bug,
@@ -261,15 +269,16 @@ jobs:
           # pass even if the wrong source had been checked out.
           flavor = os.environ["FLAVOR"]
           namespace = getattr(libriichi, "four" if flavor == "4p" else "three")
+          consts = namespace.consts
           want = {"4p": 46, "3p": 44}[flavor]
-          assert namespace.ACTION_SPACE == want, (
-              f"ACTION_SPACE {namespace.ACTION_SPACE} != {want} for {flavor}"
+          assert consts.ACTION_SPACE == want, (
+              f"ACTION_SPACE {consts.ACTION_SPACE} != {want} for {flavor}"
           )
 
           print("path:", libriichi.__file__)
           print("version:", libriichi.__version__, libriichi.__profile__)
-          print(f"{flavor}: ACTION_SPACE", namespace.ACTION_SPACE)
-          print(f"{flavor}: obs_shape", namespace.obs_shape(4 if flavor == "4p" else 5))
+          print(f"{flavor}: ACTION_SPACE", consts.ACTION_SPACE)
+          print(f"{flavor}: obs_shape", consts.obs_shape(4 if flavor == "4p" else 5))
           print(f"{flavor}: Bot", namespace.mjai.Bot)
           PY
 

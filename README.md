@@ -47,10 +47,10 @@ majai/
 ```python
 import libriichi
 
-libriichi.four.ACTION_SPACE     # 46
-libriichi.three.ACTION_SPACE    # 44
-libriichi.four.mjai.Bot         # 四麻的 Bot
-libriichi.three.mjai.Bot        # 三麻的 Bot
+libriichi.four.consts.ACTION_SPACE     # 46
+libriichi.three.consts.ACTION_SPACE    # 44
+libriichi.four.mjai.Bot                # 四麻的 Bot
+libriichi.three.mjai.Bot               # 三麻的 Bot
 ```
 
 四麻那份还平铺到了顶层，所以按上游写法写的代码不用改：

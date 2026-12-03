@@ -54,10 +54,11 @@ for flavor, want in (("four", 46), ("three", 44)):
     if namespace is None:
         print(f"{flavor}: absent")
         continue
-    assert namespace.ACTION_SPACE == want, (
-        f"libriichi.{flavor}.ACTION_SPACE is {namespace.ACTION_SPACE}, expected {want}"
+    consts = namespace.consts
+    assert consts.ACTION_SPACE == want, (
+        f"libriichi.{flavor}.consts.ACTION_SPACE is {consts.ACTION_SPACE}, expected {want}"
     )
-    print(f"{flavor}: ACTION_SPACE={namespace.ACTION_SPACE} Bot={namespace.mjai.Bot}")
+    print(f"{flavor}: ACTION_SPACE={consts.ACTION_SPACE} Bot={namespace.mjai.Bot}")
 
 if libriichi.three is None:
     raise SystemExit(

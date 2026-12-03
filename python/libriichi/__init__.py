@@ -7,9 +7,9 @@ names but not the same numbers (``ACTION_SPACE`` 46 vs 44, ``obs_shape``
 its own namespace here.
 
     >>> import libriichi
-    >>> libriichi.four.ACTION_SPACE
+    >>> libriichi.four.consts.ACTION_SPACE
     46
-    >>> libriichi.three.ACTION_SPACE
+    >>> libriichi.three.consts.ACTION_SPACE
     44
 
 The four-player build is also aliased at the top level, so code written
@@ -21,17 +21,31 @@ the two rule sets, so nothing is guessed.
 
 import sys as _sys
 
-from . import _four
+# Either extension may be absent. The released wheel has both, but each half is
+# built and smoke-tested on its own, and `build.sh 4p` produces a wheel with one
+# of them — so a missing extension is a normal state here, not an error.
+try:
+    from . import _four
+except ImportError:  # a wheel built from the sanma crate alone
+    _four = None
 
-#: Four-player engine: 46 actions, 136 tiles, chi allowed.
-four = _four
-
-try:  # pragma: no cover - absent only in single-flavor local builds
+try:
     from . import _three
-except ImportError:  # a build.sh run that produced just the 4p wheel
+except ImportError:  # a wheel built from the four-player crate alone
     _three = None
 
-#: Sanma engine: 44 actions (no chi, nuka-dora), 108 tiles.
+if _four is None and _three is None:
+    raise ImportError(
+        "libriichi contains neither _four nor _three; the wheel is broken "
+        "(it was probably merged from a single flavor)"
+    )
+
+#: Four-player engine: 46 actions, 136 tiles, chi allowed. ``None`` in a
+#: sanma-only build.
+four = _four
+
+#: Sanma engine: 44 actions (no chi, nuka-dora), 108 tiles. ``None`` in a
+#: four-player-only build.
 three = _three
 
 _SUBMODULES = ("consts", "state", "dataset", "arena", "stat", "mjai")
@@ -71,12 +85,14 @@ def _register_namespace(name: str, namespace: object) -> None:
             _sys.modules[f"{prefix}.{submodule_name}"] = submodule  # type: ignore[assignment]
 
 
-_alias_four_player(_four)
-_register_namespace("four", _four)
+if _four is not None:
+    _alias_four_player(_four)
+    _register_namespace("four", _four)
 if _three is not None:
     _register_namespace("three", _three)
 
 __all__ = ["four", "three", "__version__", "__profile__"]
 
-__version__ = getattr(_four, "__version__", "0.0.0")
-__profile__ = getattr(_four, "__profile__", "unknown")
+_primary = _four if _four is not None else _three
+__version__ = getattr(_primary, "__version__", "0.0.0")
+__profile__ = getattr(_primary, "__profile__", "unknown")
