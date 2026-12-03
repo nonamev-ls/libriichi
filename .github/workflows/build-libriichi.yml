@@ -10,8 +10,8 @@ name: build-libriichi
 # constant, not just on naming; a single module cannot be both. Packaging them
 # together is what this workflow adds on top of building each one.
 #
-# Each build runs for Windows and Linux, on x64 and arm64, against CPython
-# 3.11/3.12/3.13 — 24 half-wheels, merged into 12. The upstream revisions live
+# Each build runs for Linux x64, Linux arm64 and Windows x64, against CPython
+# 3.11/3.12/3.13 — 18 half-wheels, merged into 9. The upstream revisions live
 # in pins.env (shared with scripts/build.sh); change them there, not here.
 #
 # Wheels are Python-version specific on purpose: libriichi does not build with
@@ -69,10 +69,11 @@ jobs:
             target: x86_64-pc-windows-msvc
             arch: x64
             manylinux: auto
-          - os: windows-latest
-            target: aarch64-pc-windows-msvc
-            arch: arm64
-            manylinux: auto
+          # Windows arm64 is deliberately absent. PyTorch publishes no win_arm64
+          # wheel (PyPI has win_amd64 only), so Mortal cannot run there whatever
+          # this workflow produces. Cross-linking pyo3 against an arm64
+          # python3xx.lib would also need an interpreter the runner does not
+          # have. A wheel nobody can use is not worth a build slot.
 
     steps:
       # actions/checkout cannot handle this repository: it runs `git init`
@@ -206,31 +207,7 @@ jobs:
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
         with:
-          arch: ${{ matrix.platform.arch == 'x64' && 'x64' || 'arm64' }}
-
-      # Git for Windows ships a coreutils link.exe, and it sits ahead of the
-      # MSVC one on PATH. cargo resolves the linker by name, so the arm64 build
-      # was running `link --help` instead of linking. Pin the real one for this
-      # target. The native x64 build does not hit this: it links through the
-      # environment vcvars sets up.
-      - name: Point cargo at the MSVC linker
-        if: runner.os == 'Windows' && matrix.platform.arch == 'arm64'
-        shell: pwsh
-        run: |
-          $vc = $env:VCToolsInstallDir
-          $candidates = @(
-            (Join-Path $vc "bin\Hostx64\arm64\link.exe"),
-            (Join-Path $vc "bin\Hostarm64\arm64\link.exe")
-          )
-          $link = $candidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
-          if (-not $link) {
-            $link = (Get-ChildItem "$env:ProgramFiles\Microsoft Visual Studio" -Recurse -Filter link.exe -ErrorAction SilentlyContinue |
-                     Where-Object { $_.FullName -like '*\arm64\link.exe' } |
-                     Select-Object -First 1).FullName
-          }
-          if (-not $link) { throw "no arm64 link.exe found" }
-          "CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER=$link" | Out-File -FilePath $env:GITHUB_ENV -Append
-          Write-Host "linker: $link"
+          arch: x64
 
       # Cross builds cannot probe a target interpreter, so pyo3 has to be told
       # which CPython the wheel is for. Native builds must NOT set these.

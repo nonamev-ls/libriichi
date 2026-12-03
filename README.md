@@ -81,7 +81,7 @@ libriichi-0.1.0-cp313-cp313-manylinux_2_17_aarch64.whl
 |---|---|
 | 版本 | 上游 crate 的版本，与 tag 对应 |
 | cpXXX | 目标解释器版本，必须与要装进去的那个 venv 一致 |
-| 平台标签 | `win_amd64` / `win_arm64` / `manylinux_2_17_x86_64` / `manylinux_2_17_aarch64` |
+| 平台标签 | `win_amd64` / `manylinux_2_17_x86_64` / `manylinux_2_17_aarch64` |
 
 branch push 的产物只在 Actions → 该次运行 → Artifacts 里，名字是
 `libriichi-merged`（合并后）和 `libriichi-<flavor>-cp<版本>-<架构>-<系统>`（合并前的半成品）。
@@ -108,15 +108,14 @@ engines:
 
 ## CI 编什么
 
-`build-libriichi.yml` 的矩阵是 2 个 flavor × 4 个平台 × 3 个 Python = **24 个半成品 wheel**，
-再由 merge job 两两合成 **12 个**：
+`build-libriichi.yml` 的矩阵是 2 个 flavor × 3 个平台 × 3 个 Python = **18 个半成品 wheel**，
+再由 merge job 两两合成 **9 个**：
 
 | 平台 | 构建机 | target | wheel 标签 |
 |---|---|---|---|
 | Linux x64 | `ubuntu-latest` | `x86_64-unknown-linux-gnu` | `manylinux_2_17_x86_64` |
 | Linux arm64 | `ubuntu-latest`（交叉） | `aarch64-unknown-linux-gnu` | `manylinux_2_17_aarch64` |
 | Windows x64 | `windows-latest` | `x86_64-pc-windows-msvc` | `win_amd64` |
-| Windows arm64 | `windows-latest`（交叉） | `aarch64-pc-windows-msvc` | `win_arm64` |
 
 几个实现上的选择：
 
@@ -131,9 +130,9 @@ engines:
   小版本一个 wheel。矩阵里的 `python` 就是为这个存在的。
 - **Linux 交叉用 manylinux 容器**（`maturin-action` 选 `manylinux: auto`），
   aarch64 用 `manylinux_2_17-cross` 镜像，不需要 QEMU。
-- **Windows arm64 交叉**跑在 `windows-latest` 上：镜像自带
-  `MSVC v143 - C++ ARM64 build tools`，`ilammy/msvc-dev-cmd` 负责把 arm64 的
-  `link.exe` 放进 PATH；pyo3 侧用 `PYO3_CROSS=1` + `PYO3_CROSS_PYTHON_VERSION` 指明目标解释器。
+- **没有 Windows arm64**。PyTorch 在 PyPI 上只有 `win_amd64`，没有 `win_arm64`，
+  这个平台上装不了 torch，Mortal 就跑不起来，编译它没有意义。交叉链接还需要
+  arm64 的 `python3xx.lib`，runner 上也没有对应的解释器。
 - **只有原生 x64 会跑 import 冒烟**（arm64 的 wheel 在 x64 机器上装不上）。冒烟会断言
   当前 flavor 的 `ACTION_SPACE`，所以"checkout 错了源码"这类错误也拦得住。
 
@@ -142,7 +141,7 @@ engines:
 | 事件 | 行为 |
 |---|---|
 | push 到 `main` | 全量构建 + 合并，产物只作为 Actions artifact |
-| 打 tag（`v*`） | 全量构建 + 合并 + 建 Release，12 个 wheel 全部挂上去 |
+| 打 tag（`v*`） | 全量构建 + 合并 + 建 Release，9 个 wheel 全部挂上去 |
 | Pull request | 全量构建，验证改动没把构建弄坏 |
 | 手动 `workflow_dispatch` | 可临时指定 `mortal_ref` / `sanma_ref`（commit、tag 或分支），用来试上游新版本 |
 
