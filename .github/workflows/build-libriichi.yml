@@ -75,7 +75,22 @@ jobs:
             manylinux: auto
 
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout cannot handle this repository: it runs `git init`
+      # without --object-format, so it creates a SHA-1 repository and then asks
+      # the server for a SHA-256 commit, which fails as "couldn't find remote
+      # ref". Git itself has spoken both formats since 2.29, so the object
+      # format is chosen explicitly here.
+      - name: Check out this repository
+        shell: bash
+        env:
+          REPO_URL: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git
+        run: |
+          set -euo pipefail
+          git init -q --object-format=sha256 .
+          git remote add origin "$REPO_URL"
+          git fetch -q --depth 1 origin "${GITHUB_REF}"
+          git checkout -q FETCH_HEAD
+          git log -1 --format='%h %s'
 
       # ---- which upstream, at which commit -----------------------------
       - name: Load upstream pins
@@ -274,7 +289,18 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # Same SHA-256 clone as the build job; see the note there.
+      - name: Check out this repository
+        shell: bash
+        env:
+          REPO_URL: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git
+        run: |
+          set -euo pipefail
+          git init -q --object-format=sha256 .
+          git remote add origin "$REPO_URL"
+          git fetch -q --depth 1 origin "${GITHUB_REF}"
+          git checkout -q FETCH_HEAD
+          git log -1 --format='%h %s'
 
       - uses: actions/download-artifact@v4
         with:
