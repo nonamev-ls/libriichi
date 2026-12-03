@@ -208,6 +208,30 @@ jobs:
         with:
           arch: ${{ matrix.platform.arch == 'x64' && 'x64' || 'arm64' }}
 
+      # Git for Windows ships a coreutils link.exe, and it sits ahead of the
+      # MSVC one on PATH. cargo resolves the linker by name, so the arm64 build
+      # was running `link --help` instead of linking. Pin the real one for this
+      # target. The native x64 build does not hit this: it links through the
+      # environment vcvars sets up.
+      - name: Point cargo at the MSVC linker
+        if: runner.os == 'Windows' && matrix.platform.arch == 'arm64'
+        shell: pwsh
+        run: |
+          $vc = $env:VCToolsInstallDir
+          $candidates = @(
+            (Join-Path $vc "bin\Hostx64\arm64\link.exe"),
+            (Join-Path $vc "bin\Hostarm64\arm64\link.exe")
+          )
+          $link = $candidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+          if (-not $link) {
+            $link = (Get-ChildItem "$env:ProgramFiles\Microsoft Visual Studio" -Recurse -Filter link.exe -ErrorAction SilentlyContinue |
+                     Where-Object { $_.FullName -like '*\arm64\link.exe' } |
+                     Select-Object -First 1).FullName
+          }
+          if (-not $link) { throw "no arm64 link.exe found" }
+          "CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER=$link" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Write-Host "linker: $link"
+
       # Cross builds cannot probe a target interpreter, so pyo3 has to be told
       # which CPython the wheel is for. Native builds must NOT set these.
       - name: Enable pyo3 cross-compilation
