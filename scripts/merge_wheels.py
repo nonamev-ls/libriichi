@@ -40,18 +40,25 @@ class MergeError(Exception):
     """Raised when the two wheels cannot be merged into one distribution."""
 
 
-def read_wheel(path: pathlib.Path) -> tuple[dict[str, bytes], dict[str, bytes], str]:
-    """Split a wheel into payload, metadata, and its single WHEEL tag.
+def read_wheel(
+    path: pathlib.Path,
+) -> tuple[dict[str, bytes], dict[str, bytes], frozenset[str]]:
+    """Split a wheel into payload, metadata, and the set of tags it carries.
+
+    A wheel may legitimately list several ``Tag:`` lines: manylinux builds
+    advertise both the PEP 600 tag and the legacy alias (``manylinux_2_17`` and
+    ``manylinux2014``), which are the same platform under two names. The two
+    inputs have to agree on the whole set, not on a single line.
 
     Args:
         path: The ``.whl`` file to read.
 
     Returns:
-        ``(payload, metadata, tag)`` where payload and metadata are keyed by
+        ``(payload, metadata, tags)`` where payload and metadata are keyed by
         their path inside the archive.
 
     Raises:
-        MergeError: If the archive has no WHEEL file or more than one tag.
+        MergeError: If the archive has no WHEEL file or lists no tag.
     """
     payload: dict[str, bytes] = {}
     metadata: dict[str, bytes] = {}
@@ -68,10 +75,10 @@ def read_wheel(path: pathlib.Path) -> tuple[dict[str, bytes], dict[str, bytes], 
     wheel_files = [v for k, v in metadata.items() if k.endswith(".dist-info/WHEEL")]
     if not wheel_files:
         raise MergeError(f"{path.name}: no .dist-info/WHEEL")
-    tags = set(WHEEL_TAG.findall(wheel_files[0].decode("utf-8")))
-    if len(tags) != 1:
-        raise MergeError(f"{path.name}: expected one tag, found {sorted(tags)}")
-    return payload, metadata, tags.pop()
+    tags = frozenset(WHEEL_TAG.findall(wheel_files[0].decode("utf-8")))
+    if not tags:
+        raise MergeError(f"{path.name}: the WHEEL file lists no Tag")
+    return payload, metadata, tags
 
 
 def dist_info_name(metadata: dict[str, bytes]) -> str:
@@ -170,7 +177,9 @@ def merge(
     three_payload, three_meta, three_tag = read_wheel(three)
 
     if four_tag != three_tag:
-        raise MergeError(f"tag mismatch: 4p is {four_tag}, 3p is {three_tag}")
+        raise MergeError(
+            f"tag mismatch: 4p has {sorted(four_tag)}, 3p has {sorted(three_tag)}"
+        )
 
     four_info = dist_info_name(four_meta)
     three_info = dist_info_name(three_meta)
@@ -216,15 +225,15 @@ def merge(
     return merged
 
 
-def verify(path: pathlib.Path, tag: str) -> None:
+def verify(path: pathlib.Path, tags: frozenset[str]) -> None:
     """Re-open a merged wheel and assert it holds both extensions.
 
     Args:
         path: The merged wheel.
-        tag: The tag the inputs agreed on.
+        tags: The tag set the inputs agreed on.
 
     Raises:
-        MergeError: If a module or the tag is missing.
+        MergeError: If a module or a tag is missing.
     """
     with zipfile.ZipFile(path) as archive:
         names = set(archive.namelist())
@@ -234,9 +243,12 @@ def verify(path: pathlib.Path, tag: str) -> None:
         if FACADE not in names:
             raise MergeError(f"{path.name}: merged wheel is missing the facade")
         wheel_file = next(n for n in names if n.endswith(".dist-info/WHEEL"))
-        tags = set(WHEEL_TAG.findall(archive.read(wheel_file).decode("utf-8")))
-        if tags != {tag}:
-            raise MergeError(f"{path.name}: tag changed to {sorted(tags)}")
+        written = frozenset(WHEEL_TAG.findall(archive.read(wheel_file).decode("utf-8")))
+        if written != tags:
+            raise MergeError(
+                f"{path.name}: tags changed to {sorted(written)}, "
+                f"expected {sorted(tags)}"
+            )
 
 
 def main(argv: list[str] | None = None) -> int:
