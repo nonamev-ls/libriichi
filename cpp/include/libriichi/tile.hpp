@@ -1,4 +1,5 @@
-#pragma once
+#ifndef LIBRIICHI_TILE_HPP_
+#define LIBRIICHI_TILE_HPP_
 
 #include <cstdint>
 #include <optional>
@@ -54,107 +55,122 @@ inline constexpr std::size_t kNumTileStrings = 38;
 }  // namespace tiles
 
 class Tile {
-public:
-    constexpr Tile() noexcept : id_(tiles::kUnknown) {}
-    constexpr explicit Tile(std::uint8_t id) noexcept : id_(id) {}
+ public:
+  constexpr Tile() noexcept : id_(tiles::kUnknown) {}
+  constexpr explicit Tile(std::uint8_t id) noexcept : id_(id) {}
 
-    [[nodiscard]] static std::optional<Tile> from_id(std::size_t id) noexcept;
-    [[nodiscard]] static std::optional<Tile> from_string(std::string_view s) noexcept;
+  [[nodiscard]] static std::optional<Tile> from_id(std::size_t id) noexcept;
+  [[nodiscard]] static std::optional<Tile> from_string(
+      std::string_view s) noexcept;
 
-    [[nodiscard]] constexpr std::uint8_t as_u8() const noexcept { return id_; }
-    [[nodiscard]] constexpr std::size_t as_usize() const noexcept { return id_; }
+  [[nodiscard]] constexpr std::uint8_t as_u8() const noexcept { return id_; }
+  [[nodiscard]] constexpr std::size_t as_usize() const noexcept { return id_; }
 
-    [[nodiscard]] constexpr Tile deaka() const noexcept {
-        switch (id_) {
-            case tiles::k5mr: return Tile(tiles::k5m);
-            case tiles::k5pr: return Tile(tiles::k5p);
-            case tiles::k5sr: return Tile(tiles::k5s);
-            default: return *this;
-        }
+  [[nodiscard]] constexpr Tile deaka() const noexcept {
+    switch (id_) {
+      case tiles::k5mr:
+        return Tile(tiles::k5m);
+      case tiles::k5pr:
+        return Tile(tiles::k5p);
+      case tiles::k5sr:
+        return Tile(tiles::k5s);
+      default:
+        return *this;
     }
+  }
 
-    [[nodiscard]] constexpr Tile akaize() const noexcept {
-        switch (id_) {
-            case tiles::k5m: return Tile(tiles::k5mr);
-            case tiles::k5p: return Tile(tiles::k5pr);
-            case tiles::k5s: return Tile(tiles::k5sr);
-            default: return *this;
-        }
+  [[nodiscard]] constexpr Tile akaize() const noexcept {
+    switch (id_) {
+      case tiles::k5m:
+        return Tile(tiles::k5mr);
+      case tiles::k5p:
+        return Tile(tiles::k5pr);
+      case tiles::k5s:
+        return Tile(tiles::k5sr);
+      default:
+        return *this;
     }
+  }
 
-    [[nodiscard]] constexpr bool is_aka() const noexcept {
-        return id_ == tiles::k5mr || id_ == tiles::k5pr || id_ == tiles::k5sr;
+  [[nodiscard]] constexpr bool is_aka() const noexcept {
+    return id_ == tiles::k5mr || id_ == tiles::k5pr || id_ == tiles::k5sr;
+  }
+
+  [[nodiscard]] constexpr bool is_jihai() const noexcept {
+    return id_ >= tiles::kE && id_ <= tiles::kC;
+  }
+
+  [[nodiscard]] constexpr bool is_yaokyuu() const noexcept {
+    return id_ == tiles::k1m || id_ == tiles::k9m || id_ == tiles::k1p ||
+           id_ == tiles::k9p || id_ == tiles::k1s || id_ == tiles::k9s ||
+           is_jihai();
+  }
+
+  [[nodiscard]] constexpr bool is_unknown() const noexcept {
+    return id_ >= tiles::kUnknown;
+  }
+
+  [[nodiscard]] constexpr Tile next() const noexcept {
+    if (is_unknown()) return *this;
+    const Tile t = deaka();
+    const std::uint8_t kind = t.id_ / 9;
+    const std::uint8_t num = t.id_ % 9;
+    if (kind < 3) {
+      return Tile(static_cast<std::uint8_t>(kind * 9 + (num + 1) % 9));
     }
-
-    [[nodiscard]] constexpr bool is_jihai() const noexcept {
-        return id_ >= tiles::kE && id_ <= tiles::kC;
+    if (num < 4) {
+      return Tile(static_cast<std::uint8_t>(27 + (num + 1) % 4));
     }
+    return Tile(static_cast<std::uint8_t>(27 + 4 + (num - 4 + 1) % 3));
+  }
 
-    [[nodiscard]] constexpr bool is_yaokyuu() const noexcept {
-        return id_ == tiles::k1m || id_ == tiles::k9m ||
-               id_ == tiles::k1p || id_ == tiles::k9p ||
-               id_ == tiles::k1s || id_ == tiles::k9s ||
-               is_jihai();
+  [[nodiscard]] constexpr Tile prev() const noexcept {
+    if (is_unknown()) return *this;
+    const Tile t = deaka();
+    const std::uint8_t kind = t.id_ / 9;
+    const std::uint8_t num = t.id_ % 9;
+    if (kind < 3) {
+      return Tile(static_cast<std::uint8_t>(kind * 9 + (num + 8) % 9));
     }
-
-    [[nodiscard]] constexpr bool is_unknown() const noexcept {
-        return id_ >= tiles::kUnknown;
+    if (num < 4) {
+      return Tile(static_cast<std::uint8_t>(27 + (num + 3) % 4));
     }
+    return Tile(static_cast<std::uint8_t>(27 + 4 + (num - 4 + 2) % 3));
+  }
 
-    [[nodiscard]] constexpr Tile next() const noexcept {
-        if (is_unknown()) return *this;
-        const Tile t = deaka();
-        const std::uint8_t kind = t.id_ / 9;
-        const std::uint8_t num = t.id_ % 9;
-        if (kind < 3) {
-            return Tile(static_cast<std::uint8_t>(kind * 9 + (num + 1) % 9));
-        }
-        if (num < 4) {
-            return Tile(static_cast<std::uint8_t>(27 + (num + 1) % 4));
-        }
-        return Tile(static_cast<std::uint8_t>(27 + 4 + (num - 4 + 1) % 3));
+  template <typename Ruleset>
+  [[nodiscard]] constexpr Tile augment() const noexcept {
+    if (is_unknown()) return *this;
+    const Tile t = deaka();
+    const std::uint8_t tid = t.id_;
+    const std::uint8_t kind = tid / 9;
+    Tile ret = t;
+    if constexpr (Ruleset::kIsSanma) {
+      if (kind == 1)
+        ret = Tile(static_cast<std::uint8_t>(tid + 9));
+      else if (kind == 2)
+        ret = Tile(static_cast<std::uint8_t>(tid - 9));
+    } else {
+      if (kind == 0)
+        ret = Tile(static_cast<std::uint8_t>(tid + 9));
+      else if (kind == 1)
+        ret = Tile(static_cast<std::uint8_t>(tid - 9));
     }
+    return is_aka() ? ret.akaize() : ret;
+  }
 
-    [[nodiscard]] constexpr Tile prev() const noexcept {
-        if (is_unknown()) return *this;
-        const Tile t = deaka();
-        const std::uint8_t kind = t.id_ / 9;
-        const std::uint8_t num = t.id_ % 9;
-        if (kind < 3) {
-            return Tile(static_cast<std::uint8_t>(kind * 9 + (num + 8) % 9));
-        }
-        if (num < 4) {
-            return Tile(static_cast<std::uint8_t>(27 + (num + 3) % 4));
-        }
-        return Tile(static_cast<std::uint8_t>(27 + 4 + (num - 4 + 2) % 3));
-    }
+  // Returns < 0 if self < other, 0 if equal, > 0 if self > other.
+  [[nodiscard]] int cmp_discard_priority(Tile other) const noexcept;
 
-    template <typename Ruleset>
-    [[nodiscard]] constexpr Tile augment() const noexcept {
-        if (is_unknown()) return *this;
-        const Tile t = deaka();
-        const std::uint8_t tid = t.id_;
-        const std::uint8_t kind = tid / 9;
-        Tile ret = t;
-        if constexpr (Ruleset::is_sanma) {
-            if (kind == 1) ret = Tile(static_cast<std::uint8_t>(tid + 9));
-            else if (kind == 2) ret = Tile(static_cast<std::uint8_t>(tid - 9));
-        } else {
-            if (kind == 0) ret = Tile(static_cast<std::uint8_t>(tid + 9));
-            else if (kind == 1) ret = Tile(static_cast<std::uint8_t>(tid - 9));
-        }
-        return is_aka() ? ret.akaize() : ret;
-    }
+  [[nodiscard]] std::string_view to_string() const noexcept;
 
-    /// Returns < 0 if self < other, 0 if equal, > 0 if self > other.
-    [[nodiscard]] int cmp_discard_priority(Tile other) const noexcept;
+  [[nodiscard]] constexpr bool operator==(const Tile& other) const noexcept =
+      default;
 
-    [[nodiscard]] std::string_view to_string() const noexcept;
-
-    [[nodiscard]] constexpr bool operator==(const Tile& other) const noexcept = default;
-
-private:
-    std::uint8_t id_;
+ private:
+  std::uint8_t id_;
 };
 
 }  // namespace libriichi
+
+#endif  // LIBRIICHI_TILE_HPP_
