@@ -15,3 +15,17 @@ dependencies = ["numpy"]
 wheel.packages = ["python/libriichi"]
 cmake.args = ["-DLIBRIICHI_BUILD_TESTS=OFF"]
 build-dir = "build/{wheel_tag}"
+
+[tool.ruff]
+line-length = 80
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "D", "UP", "B"]
+ignore = ["D105", "D107", "D401"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"*.pyi" = ["D"]

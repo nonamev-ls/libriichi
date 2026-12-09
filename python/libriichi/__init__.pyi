@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Any, Protocol
+
 import numpy as np
 import numpy.typing as npt
 
@@ -20,7 +21,9 @@ class _EngineProtocol(Protocol):
         obs: list[npt.NDArray[np.float32]],
         masks: list[npt.NDArray[np.bool_]],
         invisible_obs: list[npt.NDArray[np.float32]] | None,
-    ) -> tuple[list[int], list[list[float]], list[list[bool]], list[bool]]: ...
+    ) -> tuple[
+        list[int], list[list[float]], list[list[bool]], list[bool]
+    ]: ...
 
 
 class _Consts4P:
@@ -136,7 +139,9 @@ class _PlayerState:
 
 
 class _Bot:
-    def __init__(self, engine: _EngineProtocol | Any, player_id: int) -> None: ...
+    def __init__(
+        self, engine: _EngineProtocol | Any, player_id: int
+    ) -> None: ...
     def react(self, line: str, /, *, can_act: bool = True) -> str | None: ...
 
 

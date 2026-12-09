@@ -8,6 +8,7 @@ ActionCandidate, PlayerState getters, obs tensors, masks, and Bot.react().
 from __future__ import annotations
 
 import argparse
+import collections.abc
 import contextlib
 import json
 import os
@@ -20,7 +21,11 @@ import zipfile
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 RUNNER_SCRIPT = r"""
-import json, sys, numpy as np, libriichi
+import json
+import sys
+import libriichi
+import numpy as np
+
 
 class DeterministicEngine:
     def __init__(self, action_space, version, quick_eval=True):
@@ -34,15 +39,19 @@ class DeterministicEngine:
     def react_batch(self, obs, masks, invisible_obs):
         acts, qs, ms, gs = [], [], [], []
         for x, m in zip(obs, masks):
-            # Deterministic score combining legal slot index + small obs checksum
             checksum = float(np.sum(x)) * 1e-6
-            q = [float(i) + checksum if bool(m[i]) else -1e9 for i in range(self.action_space)]
-            act = max((i for i in range(self.action_space) if bool(m[i])), key=lambda i: q[i])
+            q = [
+                float(i) + checksum if bool(m[i]) else -1e9
+                for i in range(self.action_space)
+            ]
+            legal = (i for i in range(self.action_space) if bool(m[i]))
+            act = max(legal, key=lambda i: q[i])
             acts.append(act)
             qs.append(q)
             ms.append([bool(v) for v in m])
             gs.append(True)
         return acts, qs, ms, gs
+
 
 def dump_cans(c, is_sanma):
     d = {
@@ -69,12 +78,22 @@ def dump_cans(c, is_sanma):
         d["can_nukidora"] = c.can_nukidora
     return d
 
+
+def nz_entries(arr):
+    return [
+        [int(r), int(c), float(arr[r, c])]
+        for r, c in zip(*np.nonzero(arr))
+    ]
+
+
 def run_stream(flavor, seat, versions, events):
     ns = getattr(libriichi, flavor)
-    is_sanma = (flavor == "three")
+    is_sanma = flavor == "three"
     ps = ns.state.PlayerState(seat)
-    max_v = 5 if is_sanma else 4
-    bots = {v: ns.mjai.Bot(DeterministicEngine(ns.consts.ACTION_SPACE, v), seat) for v in versions}
+    bots = {
+        v: ns.mjai.Bot(DeterministicEngine(ns.consts.ACTION_SPACE, v), seat)
+        for v in versions
+    }
     out = []
     for idx, line in enumerate(events):
         cans = ps.update(line)
@@ -105,7 +124,7 @@ def run_stream(flavor, seat, versions, events):
                 rec["obs"][str(v)] = {
                     "shape": list(obs.shape),
                     "sum": float(np.sum(obs, dtype=np.float64)),
-                    "nz": [[int(r), int(c), float(obs[r, c])] for r, c in zip(*np.nonzero(obs))],
+                    "nz": nz_entries(obs),
                     "mask": [bool(b) for b in mask],
                 }
                 if cans.can_ankan or cans.can_kakan:
@@ -113,22 +132,25 @@ def run_stream(flavor, seat, versions, events):
                     rec["obs"][f"{v}_kan"] = {
                         "shape": list(k_obs.shape),
                         "sum": float(np.sum(k_obs, dtype=np.float64)),
-                        "nz": [[int(r), int(c), float(k_obs[r, c])] for r, c in zip(*np.nonzero(k_obs))],
+                        "nz": nz_entries(k_obs),
                         "mask": [bool(b) for b in k_mask],
                     }
         for v, bot in bots.items():
             r = bot.react(line)
             if r is not None:
                 parsed = json.loads(r)
-                if "meta" in parsed and isinstance(parsed["meta"], dict):
-                    parsed["meta"].pop("eval_time_ns", None)
-                    if isinstance(parsed["meta"].get("kan_select"), dict):
-                        parsed["meta"]["kan_select"].pop("eval_time_ns", None)
+                meta = parsed.get("meta")
+                if isinstance(meta, dict):
+                    meta.pop("eval_time_ns", None)
+                    kan_sel = meta.get("kan_select")
+                    if isinstance(kan_sel, dict):
+                        kan_sel.pop("eval_time_ns", None)
                 rec["bot"][str(v)] = parsed
             else:
                 rec["bot"][str(v)] = None
         out.append(rec)
     return out
+
 
 payload = json.loads(sys.stdin.read())
 result = {
@@ -140,7 +162,16 @@ sys.stdout.write(json.dumps(result))
 
 
 def build_4p_stream() -> list[str]:
-    h0 = ["1m", "2m", "3m", "4m", "5mr", "6m", "2p", "3p", "5pr", "5p", "7p", "E", "E"]
+    """Builds a synthetic 4-player mjai JSONL event stream.
+
+    Returns:
+        Serialized mjai event strings covering tsumo, pon, chi, reach,
+        kakan, and dora updates.
+    """
+    h0 = [
+        "1m", "2m", "3m", "4m", "5mr", "6m", "2p",
+        "3p", "5pr", "5p", "7p", "E", "E",
+    ]
     q = ["?"] * 13
     evs = [
         {"type": "start_game", "names": ["P0", "P1", "P2", "P3"]},
@@ -155,44 +186,49 @@ def build_4p_stream() -> list[str]:
             "scores": [25000, 26000, 24000, 25000],
             "tehais": [h0, q, q, q],
         },
-        # Turn 1: tsumo + dahai
         {"type": "tsumo", "actor": 0, "pai": "8p"},
         {"type": "dahai", "actor": 0, "pai": "7p", "tsumogiri": False},
-        # Opponent 1 tsumo/dahai
         {"type": "tsumo", "actor": 1, "pai": "?"},
         {"type": "dahai", "actor": 1, "pai": "E", "tsumogiri": True},
-        # Opponent 2 pon? no, opponent 2 tsumo/dahai
         {"type": "tsumo", "actor": 2, "pai": "?"},
         {"type": "dahai", "actor": 2, "pai": "5p", "tsumogiri": False},
-        # Self pon on 5p!
-        {"type": "pon", "actor": 0, "target": 2, "pai": "5p", "consumed": ["5pr", "5p"]},
+        {
+            "type": "pon",
+            "actor": 0,
+            "target": 2,
+            "pai": "5p",
+            "consumed": ["5pr", "5p"],
+        },
         {"type": "dahai", "actor": 0, "pai": "8p", "tsumogiri": False},
-        # Opponent 1 tsumo/dahai
         {"type": "tsumo", "actor": 1, "pai": "?"},
         {"type": "dahai", "actor": 1, "pai": "9s", "tsumogiri": True},
-        # Opponent 2 tsumo/dahai
         {"type": "tsumo", "actor": 2, "pai": "?"},
         {"type": "dahai", "actor": 2, "pai": "1s", "tsumogiri": False},
-        # Opponent 3 tsumo/dahai (kamicha -> chi check!)
         {"type": "tsumo", "actor": 3, "pai": "?"},
         {"type": "dahai", "actor": 3, "pai": "4p", "tsumogiri": False},
-        # Self chi on 4p
-        {"type": "chi", "actor": 0, "target": 3, "pai": "4p", "consumed": ["2p", "3p"]},
+        {
+            "type": "chi",
+            "actor": 0,
+            "target": 3,
+            "pai": "4p",
+            "consumed": ["2p", "3p"],
+        },
         {"type": "dahai", "actor": 0, "pai": "E", "tsumogiri": False},
-        # Opponent 1 reach
         {"type": "tsumo", "actor": 1, "pai": "?"},
         {"type": "reach", "actor": 1},
         {"type": "dahai", "actor": 1, "pai": "3s", "tsumogiri": False},
         {"type": "reach_accepted", "actor": 1},
-        # Opponent 2 tsumo/dahai
         {"type": "tsumo", "actor": 2, "pai": "?"},
         {"type": "dahai", "actor": 2, "pai": "5s", "tsumogiri": False},
-        # Opponent 3 tsumo/dahai
         {"type": "tsumo", "actor": 3, "pai": "?"},
         {"type": "dahai", "actor": 3, "pai": "E", "tsumogiri": False},
-        # Self tsumo 5p -> kakan candidate!
         {"type": "tsumo", "actor": 0, "pai": "5p"},
-        {"type": "kakan", "actor": 0, "pai": "5p", "consumed": ["5pr", "5p", "5p"]},
+        {
+            "type": "kakan",
+            "actor": 0,
+            "pai": "5p",
+            "consumed": ["5pr", "5p", "5p"],
+        },
         {"type": "dora", "dora_marker": "9p"},
         {"type": "tsumo", "actor": 0, "pai": "4m"},
         {"type": "dahai", "actor": 0, "pai": "4m", "tsumogiri": True},
@@ -201,6 +237,14 @@ def build_4p_stream() -> list[str]:
 
 
 def build_3p_stream_from_fixture(fixture_path: pathlib.Path) -> list[str]:
+    """Loads a 3-player mjai JSONL fixture masked to seat 0 perspective.
+
+    Args:
+        fixture_path: Path to an existing 3p mjai JSONL fixture file.
+
+    Returns:
+        Masked mjai JSON strings from the first kyoku (up to 180 lines).
+    """
     lines = fixture_path.read_text(encoding="utf-8").splitlines()
     out = []
     seat = 0
@@ -224,7 +268,16 @@ def build_3p_stream_from_fixture(fixture_path: pathlib.Path) -> list[str]:
 
 
 def build_3p_stream_builtin() -> list[str]:
-    h0 = ["1m", "9m", "2p", "3p", "4p", "5pr", "5p", "7p", "1s", "2s", "5sr", "E", "N"]
+    """Builds a synthetic 3-player mjai JSONL event stream.
+
+    Returns:
+        Serialized mjai event strings covering nukidora, pon, reach,
+        kakan, and dora updates.
+    """
+    h0 = [
+        "1m", "9m", "2p", "3p", "4p", "5pr", "5p",
+        "7p", "1s", "2s", "5sr", "E", "N",
+    ]
     q = ["?"] * 13
     evs = [
         {"type": "start_game", "names": ["P0", "P1", "P2"]},
@@ -239,27 +292,33 @@ def build_3p_stream_builtin() -> list[str]:
             "scores": [35000, 35000, 35000],
             "tehais": [h0, q, q],
         },
-        # Turn 1: tsumo N -> nukidora -> replacement tsumo -> dahai
         {"type": "tsumo", "actor": 0, "pai": "8p"},
         {"type": "nukidora", "actor": 0, "pai": "N"},
         {"type": "tsumo", "actor": 0, "pai": "9p"},
         {"type": "dahai", "actor": 0, "pai": "1m", "tsumogiri": False},
-        # Opponent 1 tsumo / discard 5p -> self pon!
         {"type": "tsumo", "actor": 1, "pai": "?"},
         {"type": "dahai", "actor": 1, "pai": "5p", "tsumogiri": False},
-        {"type": "pon", "actor": 0, "target": 1, "pai": "5p", "consumed": ["5pr", "5p"]},
+        {
+            "type": "pon",
+            "actor": 0,
+            "target": 1,
+            "pai": "5p",
+            "consumed": ["5pr", "5p"],
+        },
         {"type": "dahai", "actor": 0, "pai": "9m", "tsumogiri": False},
-        # Opponent 2 tsumo / reach / discard / reach_accepted
         {"type": "tsumo", "actor": 2, "pai": "?"},
         {"type": "reach", "actor": 2},
         {"type": "dahai", "actor": 2, "pai": "E", "tsumogiri": True},
         {"type": "reach_accepted", "actor": 2},
-        # Opponent 1 tsumo / discard
         {"type": "tsumo", "actor": 1, "pai": "?"},
         {"type": "dahai", "actor": 1, "pai": "3s", "tsumogiri": False},
-        # Self tsumo 5p -> kakan + dora + self dahai
         {"type": "tsumo", "actor": 0, "pai": "5p"},
-        {"type": "kakan", "actor": 0, "pai": "5p", "consumed": ["5pr", "5p", "5p"]},
+        {
+            "type": "kakan",
+            "actor": 0,
+            "pai": "5p",
+            "consumed": ["5pr", "5p", "5p"],
+        },
         {"type": "dora", "dora_marker": "4s"},
         {"type": "tsumo", "actor": 0, "pai": "6p"},
         {"type": "dahai", "actor": 0, "pai": "6p", "tsumogiri": True},
@@ -268,7 +327,12 @@ def build_3p_stream_builtin() -> list[str]:
 
 
 @contextlib.contextmanager
-def make_temp_dir():
+def make_temp_dir() -> collections.abc.Iterator[str]:
+    """Creates a temporary directory, falling back to ``build/tmp``.
+
+    Yields:
+        Path string of the temporary directory.
+    """
     try:
         with tempfile.TemporaryDirectory() as tmp:
             yield tmp
@@ -281,6 +345,18 @@ def make_temp_dir():
 
 
 def run_side(pythonpath: str, payload: dict) -> dict:
+    """Runs the parity harness script in an isolated subprocess.
+
+    Args:
+        pythonpath: ``PYTHONPATH`` locating the libriichi package to test.
+        payload: Dict with ``"four"`` and ``"three"`` event streams.
+
+    Returns:
+        Parsed JSON output dictionary from ``RUNNER_SCRIPT``.
+
+    Raises:
+        RuntimeError: If the subprocess exits with a non-zero status code.
+    """
     env = dict(os.environ)
     env["PYTHONPATH"] = pythonpath
     proc = subprocess.run(
@@ -292,11 +368,25 @@ def run_side(pythonpath: str, payload: dict) -> dict:
         check=False,
     )
     if proc.returncode != 0:
-        raise RuntimeError(f"Subprocess failed for {pythonpath}:\n{proc.stderr}")
+        raise RuntimeError(
+            f"Subprocess failed for {pythonpath}:\n{proc.stderr}"
+        )
     return json.loads(proc.stdout)
 
 
-def compare_records(flavor: str, gold: list[dict], cpp: list[dict]) -> list[str]:
+def compare_records(
+    flavor: str, gold: list[dict], cpp: list[dict]
+) -> list[str]:
+    """Compares per-event outputs between golden Rust and C++ implementations.
+
+    Args:
+        flavor: Ruleset label (``"four"`` or ``"three"``).
+        gold: Recorded events from the golden Rust wheel.
+        cpp: Recorded events from the C++ extension.
+
+    Returns:
+        List of mismatch description strings (empty on full parity).
+    """
     errors: list[str] = []
     if len(gold) != len(cpp):
         return [f"{flavor}: length mismatch {len(gold)} vs {len(cpp)}"]
@@ -321,12 +411,17 @@ def compare_records(flavor: str, gold: list[dict], cpp: list[dict]) -> list[str]
             "kakan",
         ):
             if g[field] != c[field]:
-                errors.append(f"{flavor}[{idx}].{field}: golden={g[field]} cpp={c[field]}")
+                errors.append(
+                    f"{flavor}[{idx}].{field}: golden={g[field]} cpp={c[field]}"
+                )
         for key in g["obs"]:
             go = g["obs"][key]
             co = c["obs"][key]
             if go["shape"] != co["shape"]:
-                errors.append(f"{flavor}[{idx}].obs[{key}].shape: {go['shape']} vs {co['shape']}")
+                errors.append(
+                    f"{flavor}[{idx}].obs[{key}].shape: "
+                    f"{go['shape']} vs {co['shape']}"
+                )
                 continue
             if go["mask"] != co["mask"]:
                 errors.append(f"{flavor}[{idx}].obs[{key}].mask mismatch")
@@ -337,69 +432,105 @@ def compare_records(flavor: str, gold: list[dict], cpp: list[dict]) -> list[str]
                 gv = g_map.get(k, 0.0)
                 cv = c_map.get(k, 0.0)
                 if abs(gv - cv) > 1e-5:
-                    errors.append(f"{flavor}[{idx}].obs[{key}]@{k}: golden={gv} cpp={cv}")
+                    errors.append(
+                        f"{flavor}[{idx}].obs[{key}]@{k}: "
+                        f"golden={gv} cpp={cv}"
+                    )
                     if len(errors) > 30:
                         return errors
         for vkey in g["bot"]:
             gb = g["bot"][vkey]
             cb = c["bot"][vkey]
             if gb != cb:
-                # Allow tiny float differences in meta.q_values
                 if isinstance(gb, dict) and isinstance(cb, dict):
                     gb_copy = json.loads(json.dumps(gb))
                     cb_copy = json.loads(json.dumps(cb))
                     gm = gb_copy.pop("meta", None)
                     cm = cb_copy.pop("meta", None)
                     if gb_copy != cb_copy:
-                        errors.append(f"{flavor}[{idx}].bot[{vkey}] event mismatch: {gb_copy} vs {cb_copy}")
+                        errors.append(
+                            f"{flavor}[{idx}].bot[{vkey}] event mismatch: "
+                            f"{gb_copy} vs {cb_copy}"
+                        )
                     elif gm and cm:
                         gq = gm.pop("q_values", [])
                         cq = cm.pop("q_values", [])
-                        if gm != cm or len(gq) != len(cq) or any(abs(a - b) > 1e-4 for a, b in zip(gq, cq)):
-                            errors.append(f"{flavor}[{idx}].bot[{vkey}] meta mismatch: {gm}/{gq} vs {cm}/{cq}")
+                        q_mismatch = len(gq) != len(cq) or any(
+                            abs(a - b) > 1e-4 for a, b in zip(gq, cq)
+                        )
+                        if gm != cm or q_mismatch:
+                            errors.append(
+                                f"{flavor}[{idx}].bot[{vkey}] meta mismatch: "
+                                f"{gm}/{gq} vs {cm}/{cq}"
+                            )
                 else:
-                    errors.append(f"{flavor}[{idx}].bot[{vkey}] mismatch: {gb} vs {cb}")
+                    errors.append(
+                        f"{flavor}[{idx}].bot[{vkey}] mismatch: {gb} vs {cb}"
+                    )
     return errors
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parses CLI arguments for the parity test runner.
+
+    Args:
+        argv: Optional argument list; defaults to ``sys.argv[1:]``.
+
+    Returns:
+        Parsed argument namespace.
+    """
     parser = argparse.ArgumentParser(
-        description="Run differential parity checks between staged C++ libriichi and a golden Rust wheel."
+        description=(
+            "Run differential parity checks between staged C++ libriichi "
+            "and a golden Rust wheel."
+        )
     )
+    default_wheel = os.environ.get("LIBRIICHI_GOLDEN_WHEEL")
+    default_fixture = os.environ.get("LIBRIICHI_3P_FIXTURE")
     parser.add_argument(
         "--golden-wheel",
         type=pathlib.Path,
-        default=pathlib.Path(os.environ["LIBRIICHI_GOLDEN_WHEEL"])
-        if os.environ.get("LIBRIICHI_GOLDEN_WHEEL")
-        else None,
-        help="Path to the golden libriichi .whl (or set LIBRIICHI_GOLDEN_WHEEL).",
+        default=pathlib.Path(default_wheel) if default_wheel else None,
+        help="Path to golden libriichi .whl (or set LIBRIICHI_GOLDEN_WHEEL).",
     )
     parser.add_argument(
         "--fixture-3p",
         type=pathlib.Path,
-        default=pathlib.Path(os.environ["LIBRIICHI_3P_FIXTURE"])
-        if os.environ.get("LIBRIICHI_3P_FIXTURE")
-        else None,
-        help="Optional 3p mjai .jsonl fixture (or set LIBRIICHI_3P_FIXTURE). Defaults to a built-in stream.",
+        default=pathlib.Path(default_fixture) if default_fixture else None,
+        help=(
+            "Optional 3p mjai .jsonl fixture (or set LIBRIICHI_3P_FIXTURE). "
+            "Defaults to a built-in stream."
+        ),
     )
     parser.add_argument(
         "--stage-dir",
         type=pathlib.Path,
         default=ROOT / "build" / "stage",
-        help="Path to the staged C++ libriichi package directory (default: build/stage).",
+        help="Staged C++ libriichi directory (default: build/stage).",
     )
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Runs differential parity checks and returns a process exit code.
+
+    Args:
+        argv: Optional argument list; defaults to ``sys.argv[1:]``.
+
+    Returns:
+        Zero when parity passes, non-zero on error or mismatch.
+    """
     args = parse_args(argv)
     if not args.stage_dir.is_dir():
-        print(f"Staged C++ package not found at {args.stage_dir}", file=sys.stderr)
+        print(
+            f"Staged C++ package not found at {args.stage_dir}",
+            file=sys.stderr,
+        )
         return 2
     if args.golden_wheel is None or not args.golden_wheel.is_file():
         print(
-            "Golden wheel not found. Pass --golden-wheel <path/to/libriichi.whl> "
-            "or set LIBRIICHI_GOLDEN_WHEEL.",
+            "Golden wheel not found. Pass --golden-wheel "
+            "<path/to/libriichi.whl> or set LIBRIICHI_GOLDEN_WHEEL.",
             file=sys.stderr,
         )
         return 2
