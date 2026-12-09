@@ -1,0 +1,82 @@
+name: Pre-release Build
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**/*.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pre-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  prepare:
+    name: Compute pre-release version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - name: Check out repository
+        shell: bash
+        env:
+          REPO_URL: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git
+        run: |
+          set -euo pipefail
+          git init -q --object-format=sha256 .
+          git remote add origin "$REPO_URL"
+          git fetch -q --depth 1 origin "${GITHUB_SHA}"
+          git checkout -q FETCH_HEAD
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Determine dev version
+        id: ver
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=$(python scripts/set_version.py --print-base)
+          ver="${base}.dev${GITHUB_RUN_NUMBER}"
+          echo "version=${ver}" >> "$GITHUB_OUTPUT"
+          echo "Pre-release version: ${ver}"
+
+  build:
+    needs: prepare
+    uses: ./.github/workflows/_build-wheels.yml
+    with:
+      version: ${{ needs.prepare.outputs.version }}
+
+  publish-pre:
+    name: Publish rolling pre-release
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: wheels
+          merge-multiple: true
+
+      - name: Show wheels to publish
+        run: ls -l wheels
+
+      - name: Remove previous pre-release tag if present
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release delete pre --repo "${GITHUB_REPOSITORY}" --yes --cleanup-tag || true
+
+      - name: Publish pre GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: pre
+          target_commitish: ${{ github.sha }}
+          name: Pre-release (${{ needs.prepare.outputs.version }})
+          body: Rolling pre-release build from commit `${{ github.sha }}` (`${{ needs.prepare.outputs.version }}`).
+          prerelease: true
+          make_latest: "false"
+          files: wheels/*.whl
+          fail_on_unmatched_files: true

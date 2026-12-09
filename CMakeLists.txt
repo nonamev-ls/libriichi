@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.20)
 project(libriichi VERSION 0.1.0 LANGUAGES CXX)
 
+set(LIBRIICHI_PACKAGE_VERSION "0.1.0" CACHE STRING "PEP 440 package version")
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -64,7 +66,7 @@ if(LIBRIICHI_BUILD_PYTHON)
     target_link_libraries(_core PRIVATE riichi_core)
     target_include_directories(_core PRIVATE "${LIBRIICHI_GENERATED_DIR}")
     target_compile_definitions(_core PRIVATE
-        LIBRIICHI_VERSION="${PROJECT_VERSION}"
+        LIBRIICHI_VERSION="${LIBRIICHI_PACKAGE_VERSION}"
         LIBRIICHI_PROFILE="$<IF:$<CONFIG:Debug>,debug,release>"
     )
     if(MSVC)

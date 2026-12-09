@@ -1,20 +1,12 @@
-name: build-libriichi
+name: Build Wheels (Reusable)
 
 on:
-  push:
-    branches: [main]
-    tags: ["v*"]
-    paths-ignore: ["**/*.md"]
-  pull_request:
-    paths-ignore: ["**/*.md"]
-  workflow_dispatch:
-
-permissions:
-  contents: write
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  workflow_call:
+    inputs:
+      version:
+        description: PEP 440 version string to embed in wheel metadata and C++ module
+        required: true
+        type: string
 
 jobs:
   cpp-test:
@@ -25,7 +17,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     steps:
-      - name: Check out this repository
+      - name: Check out repository
         shell: bash
         env:
           REPO_URL: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git
@@ -33,18 +25,19 @@ jobs:
           set -euo pipefail
           git init -q --object-format=sha256 .
           git remote add origin "$REPO_URL"
-          git fetch -q --depth 1 origin "${GITHUB_REF}"
+          git fetch -q --depth 1 origin "${GITHUB_SHA}"
           git checkout -q FETCH_HEAD
 
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
 
-      - name: Configure and run C++ tests
+      - name: Configure, build, and run ctest
         shell: bash
         run: |
           set -euo pipefail
-          cmake -S . -B build-test -DCMAKE_BUILD_TYPE=Release -DLIBRIICHI_BUILD_PYTHON=OFF -DLIBRIICHI_BUILD_TESTS=ON
+          cmake -S . -B build-test -DCMAKE_BUILD_TYPE=Release \
+            -DLIBRIICHI_BUILD_PYTHON=OFF -DLIBRIICHI_BUILD_TESTS=ON
           cmake --build build-test --config Release --parallel
           ctest --test-dir build-test -C Release --output-on-failure
 
@@ -63,9 +56,8 @@ jobs:
             arch: aarch64
           - os: windows-latest
             arch: AMD64
-
     steps:
-      - name: Check out this repository
+      - name: Check out repository
         shell: bash
         env:
           REPO_URL: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git
@@ -73,8 +65,15 @@ jobs:
           set -euo pipefail
           git init -q --object-format=sha256 .
           git remote add origin "$REPO_URL"
-          git fetch -q --depth 1 origin "${GITHUB_REF}"
+          git fetch -q --depth 1 origin "${GITHUB_SHA}"
           git checkout -q FETCH_HEAD
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Apply package version
+        run: python scripts/set_version.py "${{ inputs.version }}"
 
       - name: Set up QEMU for aarch64
         if: runner.os == 'Linux' && matrix.arch == 'aarch64'
@@ -98,23 +97,3 @@ jobs:
           name: wheels-${{ matrix.os }}-${{ matrix.arch }}
           path: wheelhouse/*.whl
           if-no-files-found: error
-
-  release:
-    name: Attach wheels to the release
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: wheels
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: wheels
-          merge-multiple: true
-
-      - name: Show what will be published
-        run: ls -l wheels
-
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: wheels/*.whl
-          fail_on_unmatched_files: true
-          generate_release_notes: true
