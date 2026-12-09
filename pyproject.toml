@@ -17,6 +17,7 @@ cmake.args = ["-DLIBRIICHI_BUILD_TESTS=OFF"]
 build-dir = "build/{wheel_tag}"
 
 [tool.ruff]
+src = ["python"]
 line-length = 80
 target-version = "py311"
 

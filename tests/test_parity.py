@@ -390,7 +390,7 @@ def compare_records(
     errors: list[str] = []
     if len(gold) != len(cpp):
         return [f"{flavor}: length mismatch {len(gold)} vs {len(cpp)}"]
-    for g, c in zip(gold, cpp):
+    for g, c in zip(gold, cpp, strict=True):
         idx = g["idx"]
         for field in (
             "cans",
@@ -456,7 +456,8 @@ def compare_records(
                         gq = gm.pop("q_values", [])
                         cq = cm.pop("q_values", [])
                         q_mismatch = len(gq) != len(cq) or any(
-                            abs(a - b) > 1e-4 for a, b in zip(gq, cq)
+                            abs(a - b) > 1e-4
+                            for a, b in zip(gq, cq, strict=True)
                         )
                         if gm != cm or q_mismatch:
                             errors.append(

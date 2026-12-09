@@ -28,7 +28,7 @@ jobs:
           set -euo pipefail
           git init -q --object-format=sha256 .
           git remote add origin "$REPO_URL"
-          git fetch -q --depth 1 origin "${GITHUB_SHA}"
+          git fetch -q --depth 1 origin "${GITHUB_SHA}" || git fetch -q --depth 1 origin "${GITHUB_REF}"
           git checkout -q FETCH_HEAD
 
       - uses: actions/setup-python@v5
@@ -75,7 +75,7 @@ jobs:
           tag_name: pre
           target_commitish: ${{ github.sha }}
           name: Pre-release (${{ needs.prepare.outputs.version }})
-          body: Rolling pre-release build from commit `${{ github.sha }}` (`${{ needs.prepare.outputs.version }}`).
+          body: "Rolling pre-release build from commit `${{ github.sha }}` (`${{ needs.prepare.outputs.version }}`)."
           prerelease: true
           make_latest: "false"
           files: wheels/*.whl

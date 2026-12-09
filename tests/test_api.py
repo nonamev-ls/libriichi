@@ -10,8 +10,9 @@ import pathlib
 import tomllib
 import unittest
 
-import libriichi
 import numpy as np
+
+import libriichi
 
 
 def _expected_version() -> str:
