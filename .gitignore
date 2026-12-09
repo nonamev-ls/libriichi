@@ -1,7 +1,10 @@
-src/
+build/
 dist/
-target/
 *.whl
+*.pyd
+*.so
+*.egg-info/
 __pycache__/
 .venv/
+.pytest_cache/
 .ruff_cache/

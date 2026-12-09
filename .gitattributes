@@ -1,11 +1,10 @@
 # Everything is LF, in the repository and in the working tree, on every OS.
-# shellcheck and bash on the Linux runners break on CRLF line endings, and this
-# repository is mostly shell and YAML.
+# shellcheck and bash on the Linux runners break on CRLF line endings.
 * text=auto eol=lf
 
-# Binary artifacts never appear in the tree (see .gitignore), but a wheel or an
-# extension that gets dragged in by accident must not be line-ending mangled.
+# Binary artifacts and compressed lookup tables must not be line-ending mangled.
 *.whl binary
 *.pyd binary
 *.so binary
 *.dll binary
+*.gz binary

@@ -1,0 +1,17 @@
+[build-system]
+requires = ["scikit-build-core>=0.10"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "libriichi"
+version = "0.1.0"
+description = "Riichi Mahjong engine for Mortal (4-player and sanma) in C++20"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "AGPL-3.0-or-later" }
+dependencies = ["numpy"]
+
+[tool.scikit-build]
+wheel.packages = ["python/libriichi"]
+cmake.args = ["-DLIBRIICHI_BUILD_TESTS=OFF"]
+build-dir = "build/{wheel_tag}"
